@@ -1,0 +1,295 @@
+name: Build APK
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Project Files Automatically
+        run: |
+          mkdir -p app/src/main/java/com/example/whatsappai
+          mkdir -p app/src/main/res/values
+          mkdir -p app/src/main/res/layout
+
+          cat << 'EOF' > settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "WhatsAppAI"
+          include(":app")
+          EOF
+
+          cat << 'EOF' > build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.5.0" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+          cat << 'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF
+
+          cat << 'EOF' > app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.example.whatsappai"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.example.whatsappai"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              buildTypes {
+                  release { isMinifyEnabled = false }
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+              buildFeatures { viewBinding = true }
+          }
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("com.google.android.material:material:1.12.0")
+              implementation("androidx.security:security-crypto:1.1.0-alpha06")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+              implementation("com.google.ai.client.generativeai:generativeai:0.9.0")
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <application
+                  android:allowBackup="true"
+                  android:label="@string/app_name"
+                  android:theme="@android:style/Theme.Material.Light">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".WhatsAppListener"
+                      android:exported="true"
+                      android:label="@string/app_name"
+                      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.service.notification.NotificationListenerService" />
+                      </intent-filter>
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/values/strings.xml
+          <resources>
+              <string name="app_name">WhatsApp AI Assistant</string>
+          </resources>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/layout/activity_main.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="16dp">
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                  <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="WhatsApp AI Assistant" android:textSize="22sp" android:textStyle="bold" android:layout_marginBottom="16dp"/>
+                  <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="1. Gemini API Key درج کریں:" android:textStyle="bold"/>
+                  <EditText android:id="@+id/etApiKey" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="AIza..." android:inputType="text" android:layout_marginTop="4dp"/>
+                  <Button android:id="@+id/btnSaveKey" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Key محفوظ کریں" android:layout_marginTop="8dp"/>
+                  <Button android:id="@+id/btnNotificationAccess" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Notification Access کی اجازت دیں" android:layout_marginTop="16dp"/>
+                  <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="2. WhatsApp پیغامات یہاں نظر آئیں گے:" android:textStyle="bold" android:layout_marginTop="24dp"/>
+                  <TextView android:id="@+id/tvSummary" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="12dp" android:background="#F0F0F0" android:layout_marginTop="8dp" android:text="ابھی کوئی پیغام نہیں آیا۔" android:textIsSelectable="true"/>
+                  <Button android:id="@+id/btnSpeak" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="🔊 آواز میں سنیں" android:layout_marginTop="12dp"/>
+              </LinearLayout>
+          </ScrollView>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/whatsappai/MainActivity.kt
+          package com.example.whatsappai
+          import android.content.Intent
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.widget.Toast
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.security.crypto.EncryptedSharedPreferences
+          import androidx.security.crypto.MasterKey
+          import com.example.whatsappai.databinding.ActivityMainBinding
+          class MainActivity : AppCompatActivity() {
+              private lateinit var binding: ActivityMainBinding
+              lateinit var securePrefs: EncryptedSharedPreferences
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  binding = ActivityMainBinding.inflate(layoutInflater)
+                  setContentView(binding.root)
+                  val masterKey = MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+                  securePrefs = EncryptedSharedPreferences.create(this, "secure_prefs", masterKey, EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV, EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM) as EncryptedSharedPreferences
+                  binding.etApiKey.setText(securePrefs.getString("gemini_api_key", ""))
+                  binding.btnSaveKey.setOnClickListener {
+                      val key = binding.etApiKey.text.toString().trim()
+                      if (key.startsWith("AIza")) {
+                          securePrefs.edit().putString("gemini_api_key", key).apply()
+                          Toast.makeText(this, "Key محفوظ ہو گئی ✅", Toast.LENGTH_SHORT).show()
+                      } else {
+                          Toast.makeText(this, "Key درست نہیں", Toast.LENGTH_LONG).show()
+                      }
+                  }
+                  binding.btnNotificationAccess.setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                  binding.btnSpeak.setOnClickListener {
+                      val text = binding.tvSummary.text.toString()
+                      if (text.isNotBlank()) TtsManager.speak(this, text)
+                  }
+                  WhatsAppListener.onSummaryReady = { summary -> runOnUiThread { binding.tvSummary.text = summary } }
+              }
+              override fun onResume() {
+                  super.onResume()
+                  val last = securePrefs.getString("last_summary", null)
+                  if (last != null) binding.tvSummary.text = last
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/whatsappai/WhatsAppListener.kt
+          package com.example.whatsappai
+          import android.app.Notification
+          import android.os.Bundle
+          import android.service.notification.NotificationListenerService
+          import android.service.notification.StatusBarNotification
+          import androidx.security.crypto.EncryptedSharedPreferences
+          import androidx.security.crypto.MasterKey
+          import kotlinx.coroutines.CoroutineScope
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.launch
+          class WhatsAppListener : NotificationListenerService() {
+              companion object { var onSummaryReady: ((String) -> Unit)? = null }
+              private val scope = CoroutineScope(Dispatchers.IO)
+              override fun onNotificationPosted(sbn: StatusBarNotification?) {
+                  if (sbn?.packageName != "com.whatsapp") return
+                  val extras = sbn.notification.extras
+                  val chatName = extras.getString(Notification.EXTRA_TITLE) ?: "Unknown"
+                  val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+                  val msgList = mutableListOf<String>()
+                  if (messages != null) {
+                      for (p in messages) {
+                          val b = p as Bundle
+                          val sender = b.getString("sender") ?: chatName
+                          val text = b.getString("text") ?: ""
+                          if (text.isNotBlank()) msgList.add("${sender}: ${text}")
+                      }
+                  } else {
+                      val big = extras.getString(Notification.EXTRA_BIG_TEXT)
+                      val txt = big ?: extras.getString(Notification.EXTRA_TEXT) ?: return
+                      msgList.add("${chatName}: ${txt}")
+                  }
+                  if (msgList.isEmpty()) return
+                  val masterKey = MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+                  val prefs = EncryptedSharedPreferences.create(this, "secure_prefs", masterKey, EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV, EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM) as EncryptedSharedPreferences
+                  val apiKey = prefs.getString("gemini_api_key", null) ?: return
+                  scope.launch {
+                      val chatLog = msgList.joinToString("\n")
+                      val result = GeminiManager(apiKey).summarizeAndReply(chatLog)
+                      prefs.edit().putString("last_summary", result).apply()
+                      onSummaryReady?.invoke(result)
+                  }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/whatsappai/GeminiManager.kt
+          package com.example.whatsappai
+          import com.google.ai.client.generativeai.GenerativeModel
+          import com.google.ai.client.generativeai.type.generationConfig
+          class GeminiManager(private val apiKey: String) {
+              private val model = GenerativeModel(
+                  modelName = "gemini-1.5-flash", apiKey = apiKey,
+                  generationConfig = generationConfig { temperature = 0.4f; maxOutputTokens = 1024 }
+              )
+              suspend fun summarizeAndReply(chatLog: String): String {
+                  val prompt = """
+                      یہ WhatsApp چیٹ کے پیغامات ہیں:
+                      ${chatLog}
+                      ہدایات:
+                      1. خلاصہ لکھیں کہ کس نے کیا کہا۔
+                      2. پھر "جواب:" لکھ کر آخری پیغام کا مناسب جواب دیں۔
+                      3. صرف سادہ متن۔
+                  """.trimIndent()
+                  return try {
+                      val response = model.generateContent(prompt)
+                      response.text?.ifBlank { "جواب دستیاب نہیں" } ?: "جواب دستیاب نہیں"
+                  } catch (e: Exception) { "خرابی: ${e.message}" }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/whatsappai/TtsManager.kt
+          package com.example.whatsappai
+          import android.content.Context
+          import android.speech.tts.TextToSpeech
+          import java.util.Locale
+          object TtsManager {
+              private var tts: TextToSpeech? = null
+              private var ready = false
+              fun speak(context: Context, text: String) {
+                  if (tts == null) {
+                      tts = TextToSpeech(context) { status ->
+                          if (status == TextToSpeech.SUCCESS) {
+                              ready = true
+                              val res = tts?.setLanguage(Locale("ur"))
+                              if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) tts?.setLanguage(Locale.US)
+                              tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "urdu")
+                          }
+                      }
+                  } else if (ready) { tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "urdu") }
+              }
+          }
+          EOF
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.7
+
+      - name: Build Debug APK
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: WhatsAppAI-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
